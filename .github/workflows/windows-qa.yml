@@ -1,0 +1,38 @@
+name: Airhand Windows QA
+
+on:
+  push:
+    branches: [qa/windows-airhand-c4b9288]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows installer
+        shell: bash
+        working-directory: client
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v7
+        with:
+          name: airhand-windows-c4b9288
+          path: client/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Exercise the Windows service pipe
+        working-directory: client/src-tauri
+        run: cargo test --locked --release --lib winsvc::ipc::tests::status_and_commands -- --exact
