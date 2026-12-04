@@ -2,19 +2,28 @@
 //
 // 输入的内容放在 store 里（Draft），切到别的标签再回来时还在。
 import { useEffect, useRef, useState } from "react";
-import type { SavedDevice } from "../lib/api";
-import { fmtCode, forgetDevice, openSession, openTerminal, renameDevice, resetDraft, restoreDevice } from "../lib/actions";
-import { deviceTitle, matchDevice, relativeTime } from "../lib/devices";
+import { api, type SavedDevice } from "../lib/api";
+import {
+  fmtCode,
+  forgetDevice,
+  openSession,
+  openTerminal,
+  renameDevice,
+  resetDraft,
+  restoreDevice,
+  setDeviceAutoPrivacy,
+} from "../lib/actions";
+import { canAutoPrivacy, deviceTitle, matchDevice, relativeTime } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
 import { problemText, sessionStateText } from "../lib/messages";
 import { bestCodec } from "../lib/codec";
 import { CODEC_LABEL, PRESETS, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { isDesktop, store, useSession, useStore, type Draft } from "../lib/store";
+import { IconBolt, IconClose, IconMonitor, IconPencil, IconSearch, IconShield, IconShieldOff, IconTerminal, IconWarn } from "./Icons";
 
 /** 这些问题要用户输入配对码（对方的身份变了也是：重新配对才认新的身份） */
 const PAIRING_PROBLEMS = new Set(["pairingRequired", "pairingFailed", "pairingUnavailable", "hostKeyChanged"]);
-import { IconBolt, IconClose, IconMonitor, IconPencil, IconSearch, IconTerminal, IconWarn } from "./Icons";
 
 export function ConnectView() {
   const t = useT();
@@ -428,6 +437,21 @@ function DeviceItem({
       </span>
       {!editing && (
         <span className="device-actions">
+          {api.kind === "desktop" && canAutoPrivacy(d) && (
+            <button
+              className="icon-btn subtle"
+              aria-label={t("devices.autoPrivacy")}
+              aria-pressed={d.autoPrivacy === true}
+              title={t("devices.autoPrivacy")}
+              onKeyDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeviceAutoPrivacy(d.code, !d.autoPrivacy);
+              }}
+            >
+              {d.autoPrivacy ? <IconShield size={14} /> : <IconShieldOff size={14} />}
+            </button>
+          )}
           <button
             className="icon-btn subtle"
             title={t("devices.terminal")}

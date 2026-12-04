@@ -4,6 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { ConnectionAttempt } from "../src/lib/connection-attempt.ts";
+import { canAutoPrivacy } from "../src/lib/devices.ts";
 import { renderPlan } from "../src/lib/enhance.ts";
 import { fitSize, stricter, viewMaxShort } from "../src/lib/fit.ts";
 import * as media from "../src/lib/media.ts";
@@ -42,7 +43,10 @@ function fakePopout(w: number, h: number) {
 
 // Load the actual session class with browser/backend dependencies replaced by
 // small fakes. This tests delivery ordering without a WebView or network.
-function sessionHarness(connect?: (code: string, resume: any, opts: any) => Promise<any>) {
+function sessionHarness(
+  connect?: (code: string, resume: any, opts: any) => Promise<any>,
+  kind: "desktop" | "web" = "desktop",
+) {
   const source = fs.readFileSync(new URL("../src/lib/session.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
   const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.RemoteSession = RemoteSession;";
@@ -50,9 +54,9 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
   let resolve: (value: any) => void = () => {};
   const calls: any[] = [];
   const timers: (() => void)[] = [];
-  const storeState: any = { enhance: "off", decoders: ["h264"] };
+  const storeState: any = { enhance: "off", decoders: ["h264"], devices: [] };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
-    fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, devicePixelRatio: 1,
+    fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, canAutoPrivacy, devicePixelRatio: 1,
     codecUsable: () => true, bestCodec: () => "h264",
     store: { get: () => storeState },
     // 手柄：记下交给了哪个会话、震动、要重发
@@ -65,6 +69,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
     },
     toProblem: (e: any) => e,
     api: {
+      kind,
       connect: (c: any, o: any, _view: any, onEvent: any) => {
         sink = onEvent;
         return connect ? connect(c, o.resume, o) : new Promise(res => { resolve = res; });
@@ -792,6 +797,62 @@ test("防窥模式：对方说了状态才能开；打开时先显示正在打�
   assert.equal(s.privacyDetail, "the virtual display didn't show up");
   await s.start();
   assert.equal(opts.privacy, false);
+});
+
+test("自动防窥通过握手请求，失败有提示，手动关闭只影响当前会话", async () => {
+  const privacyRequests: boolean[] = [];
+  const h = sessionHarness(async (_code, _resume, opts) => {
+    privacyRequests.push(opts.privacy);
+    return granted;
+  });
+  const s = h.session;
+  s.code = "482913";
+  s.hostKey = granted.hostKey;
+  h.store.devices = [{ code: s.code, os: granted.hostOs, hostKey: granted.hostKey, autoPrivacy: true }];
+
+  await s.open();
+  h.event({ type: "privacy", state: "off", detail: null });
+  await s.start();
+  assert.deepEqual(privacyRequests, [true, true], "初始关闭状态不会撤销尚未处理的请求");
+
+  h.event({ type: "privacy", state: "notAllowed", detail: null });
+  assert.equal(s.notice?.kind, "autoPrivacyFailed");
+  assert.equal(s.notice?.state, "notAllowed");
+  await s.start();
+  assert.equal(privacyRequests.at(-1), false, "断线自动重连不会重试被拒绝的请求");
+
+  s.sid = null;
+  s.state = "closed";
+  s.reconnect();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(privacyRequests.at(-1), true, "手动重新连接会读取已保存的偏好");
+  h.event({ type: "privacy", state: "on", detail: null });
+  s.setPrivacy(false);
+  await s.start();
+  assert.equal(privacyRequests.at(-1), false);
+  await s.open();
+  assert.equal(privacyRequests.at(-1), true);
+  assert.equal(h.store.devices[0].autoPrivacy, true);
+});
+
+test("自动防窥只用于身份匹配、没有重新配对的桌面连接", async () => {
+  for (const [kind, hostKey, pairing, autoPrivacy] of [
+    ["desktop", "ef".repeat(32), null, true],
+    ["desktop", null, null, true],
+    ["desktop", granted.hostKey, "654321", true],
+    ["desktop", granted.hostKey, null, false],
+    ["web", granted.hostKey, null, true],
+  ] as const) {
+    const h = sessionHarness(async (_code, _resume, opts) => {
+      assert.ok(!opts.privacy);
+      return granted;
+    }, kind);
+    h.session.code = "482913";
+    h.session.hostKey = hostKey;
+    h.session.pairing = pairing;
+    h.store.devices = [{ code: h.session.code, os: granted.hostOs, hostKey: granted.hostKey, autoPrivacy }];
+    await h.session.open();
+  }
 });
 
 test("stale completion cannot finish a newer attempt", () => {

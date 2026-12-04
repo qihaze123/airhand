@@ -48,6 +48,7 @@ import * as media from "./media";
 import { AudioOutput } from "./audio";
 import { MicCapture, type MicError } from "./mic";
 import { ConnectionAttempt } from "./connection-attempt";
+import { canAutoPrivacy } from "./devices";
 import { RemoteInput } from "./input";
 import { gamepads, MAX_PADS, type GamepadTarget } from "./gamepad";
 import type { AvSyncStats } from "./avsync";
@@ -178,6 +179,8 @@ export class RemoteSession implements GamepadTarget {
   privacyDetail: string | null = null;
   /** 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持防窥。跟着对方说的状态变 */
   privacyWanted = false;
+  /** 新连接请求了按设备保存的自动防窥，正在等被控端确认结果 */
+  private autoPrivacyPending = false;
   /** 对方能不能接本机的手柄（hello 之后对方会说）；对方不能接（手机、版本旧）、还没说时为 null：不发手柄 */
   gamepadState: GamepadSupport | null = null;
   /** 对方插不上虚拟手柄的原因（英文技术信息） */
@@ -415,6 +418,16 @@ export class RemoteSession implements GamepadTarget {
 
   // ───────────────────────── 连接 ─────────────────────────
 
+  /** 主动发起连接时读设备偏好；断线自动重连沿用当前会话的开关 */
+  private useSavedPrivacy() {
+    if (api.kind !== "desktop") return;
+    const saved = store.get().devices.find((d) => d.code === this.code);
+    // 重新配对时不再校验保存的公钥，不能把之前的防窥设置带过去
+    this.autoPrivacyPending = !this.pairing && saved?.autoPrivacy === true
+      && saved.hostKey === this.hostKey && canAutoPrivacy(saved);
+    this.privacyWanted = this.autoPrivacyPending;
+  }
+
   /** 建立连接。首次连接失败会抛出错误。 */
   async start(): Promise<void> {
     const gen = this.attempt.begin();
@@ -527,6 +540,7 @@ export class RemoteSession implements GamepadTarget {
    * 所以对方不在线时不用再拿控制码试一次——那样会算一次猜错，占掉这个 IP 的额度
    */
   async open(): Promise<void> {
+    this.useSavedPrivacy();
     try {
       await this.connect();
     } catch (e) {
@@ -616,6 +630,7 @@ export class RemoteSession implements GamepadTarget {
   /** 手动重连（关闭状态下） */
   reconnect() {
     if (this.disposed) return;
+    this.useSavedPrivacy();
     this.retries = 0;
     this.state = "reconnecting";
     this.emit();
@@ -697,12 +712,22 @@ export class RemoteSession implements GamepadTarget {
         this.micDetail = ev.detail;
         this.syncMic();
         break;
-      case "privacy":
+      case "privacy": {
+        // 被控端可能先报告当前处于关闭，再处理握手里的请求
+        const initialOff = this.privacyState === null && ev.state === "off";
         this.privacyState = ev.state;
         this.privacyDetail = ev.detail;
+        if (this.autoPrivacyPending && initialOff) break;
+        if (this.autoPrivacyPending && ev.state !== "starting") {
+          this.autoPrivacyPending = false;
+          if (ev.state === "unavailable" || ev.state === "notAllowed" || ev.state === "failed") {
+            this.notice = { kind: "autoPrivacyFailed", state: ev.state, platform: this.hostPlatform, detail: ev.detail };
+          }
+        }
         // 开关跟着对方说的变：别的控制端打开 / 关掉了、没能打开，都以对方的为准
         this.privacyWanted = ev.state === "on" || ev.state === "starting";
         break;
+      }
       case "gamepad": {
         const could = this.gamepadSendable;
         this.gamepadState = ev.state;
@@ -1336,6 +1361,8 @@ export class RemoteSession implements GamepadTarget {
    * 还没连上时只记下来，连上时在连接选项里告诉对方
    */
   setPrivacy(on: boolean) {
+    this.autoPrivacyPending = false;
+    if (this.notice?.kind === "autoPrivacyFailed") this.notice = null;
     this.privacyWanted = on;
     if (this.sid !== null && this.privacyState !== null) {
       this.command({ cmd: "privacy", sid: this.sid, on });

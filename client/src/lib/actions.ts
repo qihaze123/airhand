@@ -207,6 +207,8 @@ function rememberInputSettings(s: RemoteSession) {
 
 export const renameDevice = (code: string, name: string) =>
   setDevices(devices.renameDevice(store.get().devices, code, name));
+export const setDeviceAutoPrivacy = (code: string, on: boolean) =>
+  setDevices(devices.patchDevice(store.get().devices, code, { autoPrivacy: on }));
 export const forgetDevice = (code: string) => setDevices(devices.forgetDevice(store.get().devices, code));
 export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevice(store.get().devices, d));
 

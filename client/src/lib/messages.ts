@@ -7,12 +7,15 @@ import {
   type FileError,
   type GamepadSupport,
   type Platform,
+  type PrivacyState,
   type Problem,
   type RemoteNotice,
   type UpdateProblem,
 } from "./api";
 import { t } from "./i18n";
 import type { Session } from "./store";
+
+type PrivacyFailure = Extract<PrivacyState, "unavailable" | "notAllowed" | "failed">;
 
 /** 本机产生的提示 */
 export type LocalNotice =
@@ -28,7 +31,8 @@ export type LocalNotice =
   /** 对方的版本旧，不支持剪贴板里的文件 */
   | { kind: "filesUnsupported" }
   /** 在这里的手柄上按了按钮，对方却接不了手柄（为什么见 gamepadHint） */
-  | { kind: "gamepadUnavailable"; state: GamepadSupport; platform: Platform | null; detail: string | null };
+  | { kind: "gamepadUnavailable"; state: GamepadSupport; platform: Platform | null; detail: string | null }
+  | { kind: "autoPrivacyFailed"; state: PrivacyFailure; platform: Platform | null; detail: string | null };
 
 /** 被控端发来的"已恢复"：只用来撤下之前的提示，本身不显示 */
 export type RecoveredNotice = Extract<RemoteNotice, { kind: "captureRecovered" | "audioRecovered" }>;
@@ -69,10 +73,24 @@ export function gamepadHint(state: GamepadSupport, platform: Platform | null, de
   }
 }
 
+export function privacyFailureText(state: PrivacyFailure, platform: Platform | null, detail: string | null): string {
+  switch (state) {
+    case "unavailable":
+      return t(platform === "mac" ? "privacy.unavailableMac" : "privacy.unavailable");
+    case "notAllowed":
+      return t("privacy.notAllowed");
+    case "failed":
+      return t("privacy.failed", { detail: detail ?? "—" });
+  }
+}
+
 export function noticeText(n: SessionNotice): string {
   if (n.kind === "fileError") return t("notice.fileError", { name: n.name, reason: t(`fileError.${n.error}` as const) });
   if (n.kind === "gamepadUnavailable") {
     return t("notice.gamepadUnavailable", { reason: gamepadHint(n.state, n.platform, n.detail) });
+  }
+  if (n.kind === "autoPrivacyFailed") {
+    return t("notice.autoPrivacyFailed", { reason: privacyFailureText(n.state, n.platform, n.detail) });
   }
   const { kind, ...params } = n;
   return t(`notice.${kind}` as const, params);

@@ -13,7 +13,7 @@ import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { gamepads } from "../lib/gamepad";
-import { errorText, gamepadHint, noticeText, problemText, sessionStateText } from "../lib/messages";
+import { errorText, gamepadHint, noticeText, privacyFailureText, problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL } from "../lib/presets";
 import { SCROLL_STYLES } from "../lib/scroll-style";
 import { SCALE_MODES, ZOOM_LEVELS, type RemoteSession } from "../lib/session";
@@ -992,15 +992,13 @@ function privacyHint(s: RemoteSession): string {
   const mac = s.hostPlatform === "mac";
   switch (s.privacyState) {
     case "unavailable":
-      return t(mac ? "privacy.unavailableMac" : "privacy.unavailable");
     case "notAllowed":
-      return t("privacy.notAllowed");
+    case "failed":
+      return privacyFailureText(s.privacyState, s.hostPlatform, s.privacyDetail);
     case "starting":
       return t(mac ? "privacy.startingMac" : "privacy.starting");
     case "on":
       return t("privacy.on");
-    case "failed":
-      return t("privacy.failed", { detail: s.privacyDetail ?? "—" });
     default:
       return t(mac ? "privacy.offMac" : "privacy.off");
   }

@@ -2026,6 +2026,7 @@ mod tests {
             quality: None,
             mouse: None,
             swap_ctrl_command: false,
+            auto_privacy: false,
             host_key: None,
         }
     }
