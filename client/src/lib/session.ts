@@ -425,9 +425,12 @@ export class RemoteSession implements GamepadTarget {
   /** 主动发起连接时读设备偏好 */
   private useSavedPrivacy() {
     if (api.kind !== "desktop") return;
-    const saved = store.get().devices.find((d) => d.code === this.code);
-    this.requirePrivacy = saved?.autoPrivacy === true;
-    this.privacyWanted = false;
+    const { devices, autoPrivacyWrites } = store.get();
+    const saved = devices.find((d) => d.code === this.code);
+    // 写入启用请求期间，新的会话也先等防窥；关闭请求要等写入成功才生效
+    const required = !!saved && (saved.autoPrivacy === true || autoPrivacyWrites.get(this.code) === "enabling");
+    if (this.requirePrivacy && !required) this.privacyWanted = false;
+    this.requirePrivacy = required;
   }
 
   get privacyBlock(): "waiting" | "inactive" | null {

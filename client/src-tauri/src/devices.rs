@@ -29,12 +29,11 @@
 
 use airhand_proto::session::{Codec, QualitySettings};
 use airhand_proto::signal::ResumeToken;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use toml_edit::{Datetime, InlineTable, Item, Table, Value};
-use tracing::warn;
 
 /// 每个账户最多保存多少台（控制台也按这个数截断）
 pub const MAX: usize = 50;
@@ -122,17 +121,19 @@ fn host_key(s: &str) -> Option<String> {
 
 // ───────────────────────────── 读 ─────────────────────────────
 
-/// 配置文件里本账户的设备（文件不存在、没有设备时为空）
-pub fn load() -> Vec<Device> {
-    let Some(text) = crate::config::read_text() else {
-        return Vec::new();
-    };
-    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
-        warn!("config.toml isn't valid TOML, can't read the saved devices");
-        return Vec::new();
-    };
+/// 配置文件里本账户的设备。启动代码会先创建配置文件；读不到时由控制台提示重试。
+pub fn load() -> Result<Vec<Device>> {
+    let doc = read_device_document()?;
     let list = entries(&doc).into_iter().filter_map(open).collect();
-    normalize(list)
+    Ok(normalize(list))
+}
+
+fn read_device_document() -> Result<toml_edit::DocumentMut> {
+    let path = crate::config::path().context("the configuration file path is unavailable")?;
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("can't read {}", path.display()))?;
+    text.parse()
+        .with_context(|| format!("{} isn't valid TOML", path.display()))
 }
 
 /// 文件里的所有项（`code` 还没解密）
@@ -226,9 +227,8 @@ pub fn for_file(mine: Vec<Device>) -> Result<Vec<Device>> {
     }
     // 别的账户保存的（本账户解不开）原样保留；本账户的以控制台发来的为准（删掉的就不要了）
     #[cfg(windows)]
-    if let Some(doc) =
-        crate::config::read_text().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
     {
+        let doc = read_device_document()?;
         out.extend(
             entries(&doc)
                 .into_iter()

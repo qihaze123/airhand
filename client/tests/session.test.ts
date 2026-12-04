@@ -54,7 +54,7 @@ function sessionHarness(
   const calls: any[] = [];
   const timers: (() => void)[] = [];
   const clipboardStarts: boolean[] = [];
-  const storeState: any = { enhance: "off", decoders: ["h264"], devices: [] };
+  const storeState: any = { enhance: "off", decoders: ["h264"], devices: [], autoPrivacyWrites: new Map() };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
     fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, devicePixelRatio: 1,
     codecUsable: () => true, bestCodec: () => "h264",
@@ -900,6 +900,36 @@ test("桌面自动防窥允许配对握手，也保留无认证信息时的操�
     await h.session.open();
     assert.equal(Boolean(h.session.privacyBlock), blocked);
   }
+});
+
+test("保存启用期间的新连接仍受防窥保护，手动重连沿用当前会话的请求", async () => {
+  const requests: boolean[] = [];
+  const h = sessionHarness(async (_code, _resume, opts) => {
+    requests.push(opts.privacy);
+    return granted;
+  });
+  const s = h.session;
+  s.code = "482913";
+  s.hostKey = granted.hostKey;
+  h.store.devices = [{ code: s.code, os: granted.hostOs, hostKey: granted.hostKey, autoPrivacy: false }];
+  h.store.autoPrivacyWrites.set(s.code, "enabling");
+  await s.open();
+  assert.equal(s.privacyBlock, "waiting");
+
+  h.store.autoPrivacyWrites.clear();
+  s.sid = null;
+  s.state = "closed";
+  s.reconnect();
+  await new Promise(setImmediate);
+  assert.equal(s.privacyBlock, null);
+  assert.deepEqual(requests, [true, false]);
+
+  h.event({ type: "privacy", state: "on", detail: null });
+  s.sid = null;
+  s.state = "closed";
+  s.reconnect();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [true, false, true]);
 });
 
 test("stale completion cannot finish a newer attempt", () => {

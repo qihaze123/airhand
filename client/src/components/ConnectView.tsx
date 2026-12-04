@@ -6,6 +6,7 @@ import { api, type SavedDevice } from "../lib/api";
 import {
   fmtCode,
   forgetDevice,
+  loadDevices,
   openSession,
   openTerminal,
   renameDevice,
@@ -32,6 +33,7 @@ export function ConnectView() {
   const serverProblem = useStore((s) => s.serverProblem);
   const decoders = useStore((s) => s.decoders);
   const devices = useStore((s) => s.devices);
+  const deviceStorage = useStore((s) => s.deviceStorage);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
 
   // 新建连接标签总是有的时候才显示这一页；万一没有（例如状态不一致），补一个
@@ -60,6 +62,8 @@ export function ConnectView() {
   const code = digits.join("");
   const ready = /^\d{6}$/.test(code) && code[0] !== "0";
   const online = server.state === "connected";
+  const devicesReady = api.kind === "web" || deviceStorage === "ready";
+  const canConnect = ready && !busy && online && devicesReady;
   // 输入的是我的设备里的：告诉用户是哪台
   const known = ready ? devices.find((d) => d.code === code) : undefined;
 
@@ -88,13 +92,13 @@ export function ConnectView() {
   };
 
   const connect = () => {
-    if (!ready || busy || !online) return;
+    if (!canConnect) return;
     void openSession(code, presetSettings(preset, codec), { pairing: pairingReady ? pairing : null });
   };
 
   /** 只开终端（不传画面，见 lib/terminal.ts） */
   const connectTerminal = () => {
-    if (!ready || busy || !online) return;
+    if (!canConnect) return;
     void openTerminal(code, { pairing: pairingReady ? pairing : null });
   };
 
@@ -241,16 +245,28 @@ export function ConnectView() {
               </span>
             </div>
           )}
+          {deviceStorage === "failed" && (
+            <div className="error-box" role="alert">
+              <IconWarn size={15} />
+              <span>{t("devices.loadFailed")}</span>
+              <button type="button" className="text-btn" onClick={() => void loadDevices()}>
+                {t("devices.retryLoad")}
+              </button>
+            </div>
+          )}
+          {!devicesReady && deviceStorage === "loading" && (
+            <p className="muted small" role="status">{t("devices.loading")}</p>
+          )}
 
           <div className="nt-actions">
-            <button className="primary-btn" disabled={!ready || busy || !online} onClick={connect}>
+            <button className="primary-btn" disabled={!canConnect} onClick={connect}>
               {busy && !draft.terminal ? <span className="spinner" /> : <IconBolt size={18} />}
               <span>{busy ? t("connect.busy") : !online ? t("connect.waitServer") : t("connect.go")}</span>
             </button>
             {/* 只想跑命令行程序：不传画面，开一个终端 */}
             <button
               className="secondary-btn"
-              disabled={!ready || busy || !online}
+              disabled={!canConnect}
               title={t("connect.terminalTip")}
               onClick={connectTerminal}
             >
@@ -260,7 +276,7 @@ export function ConnectView() {
           </div>
         </section>
 
-        <MyDevices onOpen={openDevice} onTerminal={(d) => void openTerminal(d.code)} disabled={busy || !online} />
+        <MyDevices onOpen={openDevice} onTerminal={(d) => void openTerminal(d.code)} disabled={busy || !online || !devicesReady} />
       </div>
     </div>
   );
@@ -281,7 +297,8 @@ function MyDevices({
 }) {
   const t = useT();
   const devices = useStore((s) => s.devices);
-  const saved = useStore((s) => s.devicesSaved);
+  const saved = useStore((s) => s.deviceStorage === "ready");
+  const privacySaveError = useStore((s) => s.devices.some((d) => s.autoPrivacyWrites.get(d.code) === "failed"));
   const sessions = useStore((s) => s.sessions);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -339,6 +356,12 @@ function MyDevices({
           </button>
         </div>
       )}
+      {privacySaveError && (
+        <div className="error-box" role="alert">
+          <IconWarn size={15} />
+          <span>{t("devices.privacySaveFailed")}</span>
+        </div>
+      )}
 
       <div className="device-list">
         {shown.map((d) => (
@@ -350,6 +373,11 @@ function MyDevices({
             editing={editing === d.code}
             onOpen={() => onOpen(d)}
             onTerminal={() => onTerminal(d)}
+            onTogglePrivacy={() => {
+              void setDeviceAutoPrivacy(d.code, !d.autoPrivacy).catch((e) => {
+                console.warn("can't save automatic privacy mode", e);
+              });
+            }}
             onEdit={(on) => setEditing(on ? d.code : null)}
             onForget={() => {
               forgetDevice(d.code);
@@ -370,6 +398,7 @@ function DeviceItem({
   editing,
   onOpen,
   onTerminal,
+  onTogglePrivacy,
   onEdit,
   onForget,
 }: {
@@ -380,11 +409,14 @@ function DeviceItem({
   editing: boolean;
   onOpen: () => void;
   onTerminal: () => void;
+  onTogglePrivacy: () => void;
   onEdit: (on: boolean) => void;
   onForget: () => void;
 }) {
   const t = useT();
   useSession(session);
+  const privacyWrite = useStore((s) => s.autoPrivacyWrites.get(d.code));
+  const savingPrivacy = privacyWrite === "enabling" || privacyWrite === "disabling";
   const title = deviceTitle(d);
   // 打开着的可以随时切过去；其余的要等服务器连上、没有正在进行的连接
   const off = disabled && !session;
@@ -442,14 +474,16 @@ function DeviceItem({
               className="icon-btn subtle"
               aria-label={t("devices.autoPrivacy")}
               aria-pressed={d.autoPrivacy === true}
-              title={t("devices.autoPrivacy")}
+              aria-busy={savingPrivacy}
+              title={t(savingPrivacy ? "devices.privacySaving" : "devices.autoPrivacy")}
+              disabled={savingPrivacy}
               onKeyDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                setDeviceAutoPrivacy(d.code, !d.autoPrivacy);
+                onTogglePrivacy();
               }}
             >
-              {d.autoPrivacy ? <IconShield size={14} /> : <IconShieldOff size={14} />}
+              {savingPrivacy ? <span className="spinner" /> : d.autoPrivacy ? <IconShield size={14} /> : <IconShieldOff size={14} />}
             </button>
           )}
           <button
