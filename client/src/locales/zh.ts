@@ -345,6 +345,11 @@ export default {
 
   // 防窥模式：对方的显示器黑屏、键盘鼠标不起作用，只有控制端看得到、操作得了
   "privacy.toggle": "防窥模式",
+  "privacy.guardWaiting": "等待防窥开启，远程操作已暂停",
+  "privacy.guardInactive": "防窥未开启，远程操作已暂停",
+  "privacy.guardUnconfirmed": "被控端没有确认防窥已开启。",
+  "privacy.guardDisconnect": "断开连接",
+  "privacy.guardContinue": "继续（对方屏幕可见）",
   "privacy.off": "打开后，对方电脑的显示器全部黑屏、键盘鼠标不起作用，只有你看得到、操作得了（画面换成一块虚拟显示器）。断开连接后自动恢复",
   "privacy.starting": "正在打开：对方电脑正在换成虚拟显示器，要几秒钟",
   "privacy.on": "已打开：对方电脑的显示器全部黑屏、键盘鼠标不起作用。断开连接 30 秒后自动恢复（期间重连会接着保持）",
@@ -418,7 +423,6 @@ export default {
   "notice.fileError": "“{name}”传不了：{reason}",
   "notice.filesUnsupported": "对方的 Airhand 版本较旧，不能通过剪贴板传文件",
   "notice.gamepadUnavailable": "手柄没有发给对方：{reason}",
-  "notice.autoPrivacyFailed": "自动防窥未开启。{reason}",
   "fileError.notFound": "文件不在了（被删除或改了名）",
   "fileError.denied": "没有权限读取",
   "fileError.changed": "复制之后文件变了，请重新复制",

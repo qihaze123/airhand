@@ -58,7 +58,7 @@ test("Ctrl / Command 互换只记在选中的设备，重连保留，也能关�
   assert.equal(remember(list, { ...seen("482913"), swapCtrlCommand: false }, 4)[0].swapCtrlCommand, false);
 });
 
-test("自动防窥只保留给设置时的设备身份", () => {
+test("自动防窥按设备记录保存，重新配对后保留", () => {
   const pc = { ...seen("482913"), hostKey: "ab".repeat(32) };
   const mac = { ...seen("731205"), os: "macOS 26.6", hostKey: "cd".repeat(32) };
   let list = remember(remember([], pc, 1), mac, 2);
@@ -67,7 +67,10 @@ test("自动防窥只保留给设置时的设备身份", () => {
   list = patchDevice(list, pc.code, { autoPrivacy: true });
   list = remember(list, pc, 3);
   assert.deepEqual(list.map((d) => [d.code, d.autoPrivacy]), [[pc.code, true], [mac.code, false]]);
-  assert.equal(remember(list, { ...pc, hostKey: "ef".repeat(32) }, 4)[0].autoPrivacy, false);
+  const newKey = "ef".repeat(32);
+  const repaired = remember(list, { ...pc, hostKey: newKey }, 4)[0];
+  assert.equal(repaired.hostKey, newKey);
+  assert.equal(repaired.autoPrivacy, true);
   assert.equal(patchDevice(list, pc.code, { autoPrivacy: false })[0].autoPrivacy, false);
   assert.equal(canAutoPrivacy({ ...list[0], hostKey: null }), false);
   assert.equal(canAutoPrivacy({ ...list[0], os: "Ubuntu 24.04" }), false);

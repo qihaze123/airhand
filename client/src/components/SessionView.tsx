@@ -238,6 +238,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const typeClipboard = async () => {
     try {
       const text = await api.localClipboardText();
+      if (s.privacyBlock) return;
       if (!text) return setToast(t("session.noClipboard"));
       s.sendText(text);
       setToast(t("session.typed", { n: text.length }));
@@ -433,6 +434,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       <button
                         key={a}
                         className="dd-item"
+                        disabled={!!s.privacyBlock}
                         onClick={() => {
                           s.sendSystem(a);
                           closeMenu();
@@ -446,6 +448,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       <button
                         key={c.label}
                         className="dd-item"
+                        disabled={!!s.privacyBlock}
                         onClick={() => {
                           s.sendCombo(c.keys);
                           closeMenu();
@@ -507,6 +510,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 </label>
                 <button
                   className="dd-item"
+                  disabled={!!s.privacyBlock}
                   onClick={() => {
                     closeMenu();
                     void typeClipboard();
@@ -735,7 +739,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
           if (files && s.offerFiles(files)) setToast(t("session.filesOffered"));
         }}
       >
-        <CanvasHost s={s} interactive={s.state === "live"} />
+        <CanvasHost s={s} interactive={live && !s.privacyBlock} />
+        {live && <PrivacyOverlay s={s} />}
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
 
         {s.state !== "live" && (
@@ -807,7 +812,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <span>{noticeText(s.notice)}</span>
           </div>
         )}
-        {live && s.gamePaused && <div className="lock-hint">{t("session.clickToLock")}</div>}
+        {live && !s.privacyBlock && s.gamePaused && <div className="lock-hint">{t("session.clickToLock")}</div>}
         {s.remoteFiles && (
           <div className="files-bar">
             <span className="files-bar-text">
@@ -985,6 +990,33 @@ function privacyActive(s: RemoteSession): boolean {
 /** 对方能开防窥模式（Windows 装了虚拟显示器驱动、Mac 允许了辅助功能，设置也允许） */
 function privacyUsable(s: RemoteSession): boolean {
   return s.privacyState !== "unavailable" && s.privacyState !== "notAllowed";
+}
+
+/** 防窥开启前暂停远程操作。主窗口、弹出窗口显示同一个会话的状态 */
+export function PrivacyOverlay({ s }: { s: RemoteSession }) {
+  const block = s.privacyBlock;
+  if (!block) return null;
+  const waiting = block === "waiting";
+  const state = s.privacyState;
+  const hasFailure = state === "unavailable" || state === "notAllowed" || state === "failed";
+  const detail = hasFailure ? privacyFailureText(state, s.hostPlatform, s.privacyDetail) : t("privacy.guardUnconfirmed");
+  return (
+    <div className="stage-overlay">
+      <div className="overlay-card">
+        {waiting ? <span className="spinner large" /> : <IconWarn size={28} />}
+        <div className="overlay-title" role="status">{t(waiting ? "privacy.guardWaiting" : "privacy.guardInactive")}</div>
+        {!waiting && <div className="muted small">{detail}</div>}
+        <div className="overlay-actions">
+          <button className="primary-btn small" onClick={() => closeTab(s.id)}>{t("privacy.guardDisconnect")}</button>
+          {!waiting && (
+            <button className="ghost-btn" disabled={s.sid === null} onClick={() => s.continueWithoutPrivacy()}>
+              {t("privacy.guardContinue")}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** 防窥模式现在怎么样。对方是 Mac 时不换虚拟显示器，开不了的原因也不一样 */

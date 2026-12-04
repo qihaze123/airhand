@@ -4,7 +4,6 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { ConnectionAttempt } from "../src/lib/connection-attempt.ts";
-import { canAutoPrivacy } from "../src/lib/devices.ts";
 import { renderPlan } from "../src/lib/enhance.ts";
 import { fitSize, stricter, viewMaxShort } from "../src/lib/fit.ts";
 import * as media from "../src/lib/media.ts";
@@ -54,9 +53,10 @@ function sessionHarness(
   let resolve: (value: any) => void = () => {};
   const calls: any[] = [];
   const timers: (() => void)[] = [];
+  const clipboardStarts: boolean[] = [];
   const storeState: any = { enhance: "off", decoders: ["h264"], devices: [] };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
-    fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, canAutoPrivacy, devicePixelRatio: 1,
+    fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, devicePixelRatio: 1,
     codecUsable: () => true, bestCodec: () => "h264",
     store: { get: () => storeState },
     // 手柄：记下交给了哪个会话、震动、要重发
@@ -70,8 +70,9 @@ function sessionHarness(
     toProblem: (e: any) => e,
     api: {
       kind,
-      connect: (c: any, o: any, _view: any, onEvent: any) => {
+      connect: (c: any, o: any, _view: any, onEvent: any, clipboard: boolean) => {
         sink = onEvent;
+        clipboardStarts.push(clipboard);
         return connect ? connect(c, o.resume, o) : new Promise(res => { resolve = res; });
       },
       command: async (c: any) => {
@@ -79,6 +80,7 @@ function sessionHarness(
           c.cmd === "settings" ? [c.cmd, c.sid, c.settings]
           : c.cmd === "mic" ? [c.cmd, c.sid, c.enabled]
           : c.cmd === "privacy" ? [c.cmd, c.sid, c.on]
+          : c.cmd === "clipboardSync" ? [c.cmd, c.sid, c.enabled]
           : c.cmd === "view" ? [c.cmd, c.sid, plain(c.streams)]
           : [c.cmd, c.sid],
         );
@@ -98,12 +100,12 @@ function sessionHarness(
     newCanvas(home: any) { const c: any = fakeCanvas(); c.home = home; return c; },
     popouts: new Map(), opening: new Map(), cursorCss: new WeakMap(),
     view: { setSync() {}, setAudio() {}, setLayout() {}, dispose() {}, addCanvas() {} }, frames: [{ w: 16, h: 9 }],
-    input: { reset() {} },
+    input: { reset() {} }, clipboardSync: true, clipboardOn: true,
     cursorSlots: new Map(), resume: null, hostKey: null, safety: null, pairing: null,
     onlineAt: -1, attemptAt: 0, retries: 0, dismissedTips: new Set(),
     emit() {}, syncAudio() {}, syncMic() {}, applySyncState() {}, onConnected() { calls.push("connected"); },
   });
-  return { session, calls, timers, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
+  return { session, calls, timers, clipboardStarts, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
 }
 
 test("文字分块保留 emoji 的代理对，每块都能独立编码成 UTF-8", () => {
@@ -799,7 +801,7 @@ test("防窥模式：对方说了状态才能开；打开时先显示正在打�
   assert.equal(opts.privacy, false);
 });
 
-test("自动防窥通过握手请求，失败有提示，手动关闭只影响当前会话", async () => {
+test("自动防窥等对方确认才放行输入，关闭后重新暂停操作", async () => {
   const privacyRequests: boolean[] = [];
   const h = sessionHarness(async (_code, _resume, opts) => {
     privacyRequests.push(opts.privacy);
@@ -808,43 +810,87 @@ test("自动防窥通过握手请求，失败有提示，手动关闭只影响�
   const s = h.session;
   s.code = "482913";
   s.hostKey = granted.hostKey;
+  s.gamepadEnabled = true;
+  s.foreground = true;
+  s.interactive = true;
+  s.gamepadClaimed = false;
+  const queued: unknown[] = [];
+  s.input.enqueue = (events: unknown[]) => queued.push(...events);
   h.store.devices = [{ code: s.code, os: granted.hostOs, hostKey: granted.hostKey, autoPrivacy: true }];
 
   await s.open();
+  assert.equal(privacyRequests.at(-1), true);
+  assert.equal(h.clipboardStarts.at(-1), false);
   h.event({ type: "privacy", state: "off", detail: null });
-  await s.start();
-  assert.deepEqual(privacyRequests, [true, true], "初始关闭状态不会撤销尚未处理的请求");
+  assert.equal(s.privacyBlock, "waiting");
+  s.continueWithoutPrivacy();
+  assert.equal(s.privacyBlock, "waiting", "不能在等待确认时直接继续");
+  h.event({ type: "privacy", state: "starting", detail: null });
+  h.event({ type: "gamepad", state: "ready", detail: null });
+  s.sendCombo(["KeyA"]);
+  s.sendText("private");
+  s.gamepadInput([{ type: "gamepad", pad: 0, buttons: 1 }], true);
+  s.command({ cmd: "input", sid: 7, events: [{ type: "mouseMove", x: 0, y: 0 }] });
+  assert.equal(s.offerFiles({}), false);
+  assert.deepEqual(queued, []);
+  assert.ok(!h.calls.some((call) => ["input", "clipboardSync", "claim"].includes(call[0])));
 
-  h.event({ type: "privacy", state: "notAllowed", detail: null });
-  assert.equal(s.notice?.kind, "autoPrivacyFailed");
-  assert.equal(s.notice?.state, "notAllowed");
-  await s.start();
-  assert.equal(privacyRequests.at(-1), false, "断线自动重连不会重试被拒绝的请求");
-
-  s.sid = null;
-  s.state = "closed";
-  s.reconnect();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(privacyRequests.at(-1), true, "手动重新连接会读取已保存的偏好");
+  h.event({ type: "privacy", state: "on", detail: null });
+  assert.equal(s.privacyBlock, null);
+  assert.deepEqual(h.calls.slice(-2), [["clipboardSync", 7, true], ["claim"]]);
+  s.sendCombo(["KeyA"]);
+  assert.equal(queued.length, 2);
+  h.event({ type: "privacy", state: "off", detail: null });
+  assert.equal(s.privacyBlock, "inactive");
+  assert.deepEqual(h.calls.slice(-3), [["input", 7], ["clipboardSync", 7, false], ["release"]]);
+  s.sendText("private");
+  assert.equal(queued.length, 2);
   h.event({ type: "privacy", state: "on", detail: null });
   s.setPrivacy(false);
-  await s.start();
-  assert.equal(privacyRequests.at(-1), false);
+  assert.equal(s.privacyBlock, "inactive");
+  assert.deepEqual(h.calls.slice(-4), [["input", 7], ["clipboardSync", 7, false], ["release"], ["privacy", 7, false]]);
+});
+
+test("防窥失败或超时需要明确继续，临时选择在下一次连接失效", async () => {
+  const privacyRequests: boolean[] = [];
+  const h = sessionHarness(async (_code, _resume, opts) => {
+    privacyRequests.push(opts.privacy);
+    return granted;
+  });
+  const s = h.session;
+  s.code = "482913";
+  s.hostKey = granted.hostKey;
+  s.state = "live";
+  h.store.devices = [{ code: s.code, os: granted.hostOs, hostKey: granted.hostKey, autoPrivacy: true }];
+
   await s.open();
-  assert.equal(privacyRequests.at(-1), true);
+  assert.equal(s.privacyBlock, "waiting");
+  h.timers.at(-1)!();
+  assert.equal(s.privacyBlock, "inactive");
+  s.continueWithoutPrivacy();
+  assert.equal(s.privacyBlock, null);
+  assert.deepEqual(h.calls.at(-1), ["clipboardSync", 7, true]);
+
+  s.sid = null;
+  await s.start();
+  assert.deepEqual(privacyRequests, [true, true]);
+  assert.equal(s.privacyBlock, "waiting");
+  h.event({ type: "privacy", state: "notAllowed", detail: null });
+  assert.equal(s.privacyBlock, "inactive");
   assert.equal(h.store.devices[0].autoPrivacy, true);
 });
 
-test("自动防窥只用于身份匹配、没有重新配对的桌面连接", async () => {
-  for (const [kind, hostKey, pairing, autoPrivacy] of [
-    ["desktop", "ef".repeat(32), null, true],
-    ["desktop", null, null, true],
-    ["desktop", granted.hostKey, "654321", true],
-    ["desktop", granted.hostKey, null, false],
-    ["web", granted.hostKey, null, true],
+test("桌面自动防窥允许配对握手，也保留无认证信息时的操作限制", async () => {
+  for (const [kind, hostKey, pairing, autoPrivacy, request, blocked] of [
+    ["desktop", granted.hostKey, null, true, true, true],
+    ["desktop", "ef".repeat(32), "654321", true, true, true],
+    ["desktop", null, null, true, false, true],
+    ["desktop", granted.hostKey, null, false, false, false],
+    ["web", granted.hostKey, null, true, false, false],
   ] as const) {
     const h = sessionHarness(async (_code, _resume, opts) => {
-      assert.ok(!opts.privacy);
+      assert.equal(Boolean(opts.privacy), request);
+      assert.equal(opts.pairing, pairing);
       return granted;
     }, kind);
     h.session.code = "482913";
@@ -852,6 +898,7 @@ test("自动防窥只用于身份匹配、没有重新配对的桌面连接", as
     h.session.pairing = pairing;
     h.store.devices = [{ code: h.session.code, os: granted.hostOs, hostKey: granted.hostKey, autoPrivacy }];
     await h.session.open();
+    assert.equal(Boolean(h.session.privacyBlock), blocked);
   }
 });
 

@@ -437,7 +437,7 @@ function DeviceItem({
       </span>
       {!editing && (
         <span className="device-actions">
-          {api.kind === "desktop" && canAutoPrivacy(d) && (
+          {api.kind === "desktop" && (d.autoPrivacy || canAutoPrivacy(d)) && (
             <button
               className="icon-btn subtle"
               aria-label={t("devices.autoPrivacy")}

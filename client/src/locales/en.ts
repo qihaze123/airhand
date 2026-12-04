@@ -333,6 +333,11 @@ const en: Record<MsgKey, Msg> = {
 
   // Privacy mode: the remote monitors go blank and its keyboard and mouse stop working, only the controller sees and controls it
   "privacy.toggle": "Privacy mode",
+  "privacy.guardWaiting": "Waiting for privacy mode. Remote input is paused.",
+  "privacy.guardInactive": "Privacy mode is off. Remote input is paused.",
+  "privacy.guardUnconfirmed": "The remote computer did not confirm that privacy mode is on.",
+  "privacy.guardDisconnect": "Disconnect",
+  "privacy.guardContinue": "Continue with remote screen visible",
   "privacy.off": "Blanks all of the remote computer's monitors and disables its keyboard and mouse, so only you can see and control it (the picture moves to a virtual display). Turns off by itself after you disconnect",
   "privacy.starting": "Turning on: the remote computer is switching to a virtual display, this takes a few seconds",
   "privacy.on": "On: the remote computer's monitors are blank and its keyboard and mouse don't work. Turns off 30 seconds after you disconnect (reconnecting in time keeps it on)",
@@ -399,7 +404,6 @@ const en: Record<MsgKey, Msg> = {
   "notice.fileError": "Couldn't transfer “{name}”: {reason}",
   "notice.filesUnsupported": "The remote Airhand is too old to transfer files through the clipboard",
   "notice.gamepadUnavailable": "The gamepad isn't sent to the remote computer: {reason}",
-  "notice.autoPrivacyFailed": "Automatic privacy mode did not turn on. {reason}",
   "fileError.notFound": "it's gone (deleted or renamed)",
   "fileError.denied": "permission denied",
   "fileError.changed": "it changed after it was copied, copy it again",

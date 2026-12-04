@@ -46,8 +46,8 @@ export function remember(
     quality: seen.quality ?? old?.quality ?? null,
     mouse: seen.mouse ?? old?.mouse ?? null,
     swapCtrlCommand: seen.swapCtrlCommand ?? old?.swapCtrlCommand ?? false,
-    // 控制码相同、身份变了：不把自动防窥带到新的设备上
-    autoPrivacy: old?.autoPrivacy === true && !!hostKey && old.hostKey === hostKey,
+    // 重新配对后，这条已保存设备仍使用原来的防窥偏好
+    autoPrivacy: old?.autoPrivacy ?? false,
     // 对方的公钥：连上时确认过的（第一次连上、或者用户信任了新的身份）代替旧的
     hostKey,
   };
